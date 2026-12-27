@@ -1,116 +1,120 @@
+![CloudMed: Zero Trust AWS Security Architecture](assets/readme-banner.png)
+
 # CloudMed: Zero Trust AWS Security Architecture
 
-![Status](https://img.shields.io/badge/Status-In%20progress-d29922) ![Course](https://img.shields.io/badge/Northeastern-ITC%206630-1f6feb) ![Role](https://img.shields.io/badge/Role-Team%20lead-2ea043) ![Final](https://img.shields.io/badge/Final%20report-Dec%2019%2C%202026-6e7781)
+![Status](https://img.shields.io/badge/Status-Completed-2ea043) ![Course](https://img.shields.io/badge/Northeastern-ITC%206630-1f6feb) ![Role](https://img.shields.io/badge/Role-Team%20lead-8957e5) ![Grade](https://img.shields.io/badge/Final%20report-96%2F100-2ea043)
 
 **Wisdom Kwame Djam** · MPS Informatics (Information Security Management), Northeastern University · Toronto
 
-> **In progress.** A team project for Cloud Security (ITC 6630), titled *From Compliance to Confidence: AI-Enabled Cloud Security for CloudMed Solutions*. I lead a team of four. This repository documents **my own part**: the Zero Trust design and the AWS security architecture. Teammates' sections are not included. The full project is presented in class in December 2026 and the final report is due December 19, 2026.
+A team project for **Cloud Security Planning and Design (ITC 6630)**, titled *From Compliance to Confidence: AI-Enabled Cloud Security for CloudMed Solutions*. I led a team of four and owned the hardest part: **the Zero Trust model and the AWS security architecture, including the architecture diagram**. This repository documents **my part**. Teammates' sections are not reproduced here.
+
+**Outcome:** presented in class in December 2026; the final team report was graded **96/100** with the instructor's comment *"Excellent Work!"*
+
+---
 
 ## The scenario
 
-CloudMed Solutions is a healthcare provider in **Ontario, Canada**, which also serves some U.S. patients through telehealth. It runs six workloads on AWS: patient portals, scheduling, telehealth, mobile apps, electronic health records and payments.
-
-Healthcare has the highest average breach cost of any industry, so the design has to protect patient data, keep clinical services running and satisfy four regulations at once.
+CloudMed Solutions is a healthcare provider in **Ontario, Canada**, which also serves some U.S. patients through telehealth. It runs six workloads on AWS: patient portals, scheduling, telehealth, mobile apps, electronic health records and payments. Healthcare has the highest average breach cost of any industry, so the design has to protect patient data, keep clinical services running and satisfy four regulations at once.
 
 | | |
 |---|---|
 | **Regulations in scope** | PHIPA (Ontario health privacy), PIPEDA (Canadian privacy), HIPAA (U.S. patients), PCI DSS v4.0.1 (card payments) |
 | **Data residency** | Primary AWS Region **ca-central-1 (Canada Central)**, so Canadian health data stays in Canada |
-| **Frameworks** | AWS Well-Architected Security Pillar, CIS Controls v8.1, NIST SP 800-207 (Zero Trust) |
+| **Frameworks** | AWS Well-Architected Security Pillar, AWS Security Reference Architecture, CIS Controls v8.1, NIST SP 800-207 (Zero Trust) |
 
-## Data classification
-
-The team agreed one classification scheme so every control maps back to how sensitive the data is.
+### Data classification
 
 | Class | Data | Protection required |
 |---|---|---|
 | **Restricted** | Patient health information, cardholder data | Encryption with customer-managed keys, strictest access, full audit logging, isolated payments account |
 | **Confidential** | Employee information | Encryption, role-based access, audit logging |
-| **Internal** | System and security logs | Integrity protection, retained in a separate log archive account |
+| **Internal** | System and security logs | Integrity protection, retained in a separate Log Archive account |
 
-## My part: Zero Trust in practice
+---
 
-Zero Trust means no user, device or network is trusted by default. Every request is verified.
+## My part 1: Zero Trust security model
+
+No user, device or service is trusted by default; every request is authenticated and authorized before access is granted. For a healthcare provider, where one compromised account could expose thousands of patient records, this is essential.
 
 | Principle | How CloudMed applies it |
 |---|---|
-| **Verify explicitly** | Amazon Cognito with MFA for patients; IAM Identity Center with MFA for staff; AWS Verified Access for internal apps, with no VPN |
-| **Least privilege** | Permission sets per job role; IAM Access Analyzer to find excess access; Service Control Policies as guardrails across accounts |
-| **Assume breach** | Private subnets, tight security groups, encryption everywhere, Amazon GuardDuty monitoring |
+| **Verify explicitly** | Patients sign in through **Amazon Cognito** with MFA; staff through **IAM Identity Center** with MFA. Internal apps such as the clinician dashboard sit behind **AWS Verified Access**, which checks identity and device posture on every request instead of trusting a VPN. |
+| **Least privilege** | Role-specific **permission sets** for clinicians, billing staff and administrators; **IAM roles** replace long-lived access keys with temporary credentials; **IAM Access Analyzer** flags unused and externally shared permissions; **Service Control Policies** set guardrails no account can override. |
+| **Assume breach** | Workloads in **private subnets** with tightly scoped security groups, so a compromised web server cannot reach the health-records database; restricted data encrypted with **AWS KMS**; **GuardDuty** watching continuously; CloudTrail logs kept in a separate **Log Archive** account attackers cannot alter. |
 
-## My part: AWS security architecture
+**Result:** a stolen password, a misconfigured server or an insider mistake no longer leads directly to a breach.
 
-```mermaid
-flowchart TB
-    U[Patients and staff] --> EDGE
-    subgraph EDGE[Edge layer]
-        R53[Route 53] --> CF[CloudFront] --> WAF[AWS WAF + Shield]
-    end
-    WAF --> APP
-    subgraph APP[Application layer: private subnets]
-        ALB[Application Load Balancer] --> ECS[ECS on Fargate]
-        APIGW[API Gateway] --> COG[Amazon Cognito + MFA]
-    end
-    APP --> DATA
-    subgraph DATA[Data layer]
-        AUR[(Aurora, encrypted with KMS)]
-        S3[(S3, Block Public Access)]
-        SM[Secrets Manager]
-    end
-    subgraph ID[Identity layer]
-        ORG[AWS Organizations] --- IIC[IAM Identity Center + MFA] --- SCP[Service Control Policies]
-    end
-    subgraph MON[Monitoring and response]
-        CT[CloudTrail] --> SH[Security Hub]
-        CFG[AWS Config] --> SH
-        GD[GuardDuty] --> SH
-        SH --> EB[EventBridge] --> L[Lambda auto-response]
-    end
-    ID -.governs.-> APP
-    ID -.governs.-> DATA
-    APP -.logs.-> MON
-    DATA -.logs.-> MON
-```
+---
 
-### Multi-account design
+## My part 2: AWS security architecture
+
+I drew the architecture as **the journey of a single patient request**, left to right, because it shows Zero Trust in practice: the request is checked at every step before it reaches patient data.
+
+![CloudMed AWS security architecture](architecture/cloudmed-aws-security-architecture.png)
+
+| Step | Layer | Key controls |
+|---|---|---|
+| 1 | **Users** | Every request is treated as untrusted |
+| 2 | **Edge filter** | Route 53, CloudFront (TLS 1.2+), **AWS WAF** (SQL injection, XSS, bots), **AWS Shield** (DDoS) |
+| 3 | **Identity gate** | Cognito and IAM Identity Center with MFA, **Verified Access**, IAM roles + SCPs |
+| 4 | **Private app tier** | ALB / API Gateway (validates Cognito tokens, addressing OWASP API broken-authorization risks), ECS on Fargate, Secrets Manager, tier-to-tier security groups |
+| 5 | **Patient data core** | Aurora in an isolated subnet, S3 with Block Public Access, **KMS customer-managed keys**, **Macie** scanning for exposed PHI |
+
+### Multi-account design (AWS Organizations)
 
 | Account | Purpose | Why separate |
 |---|---|---|
-| **Production** | Patient-facing workloads | Limits the blast radius of an incident |
-| **Payments** | Cardholder data only | Shrinks PCI DSS audit scope and cost |
-| **Log Archive** | Immutable copies of all logs | Attackers who compromise production can't erase evidence |
-| **Security** | Central GuardDuty, Security Hub and response tooling | Security team works independently of workload owners |
+| **Production** | Patient-facing apps and health records | Limits the blast radius of an incident |
+| **Payments** | Cardholder data only; accepts tokenized calls | Keeps PCI DSS scope small |
+| **Security Tooling** | GuardDuty, Config, Detective, Security Hub, automated response | Security team works independently of workload owners |
+| **Log Archive** | Organization-wide CloudTrail with **S3 Object Lock** | Attackers who compromise production can't erase evidence |
 
-## AWS services I'm responsible for
+### Detect and respond automatically
+GuardDuty, AWS Config and Detective feed **Security Hub**; critical findings trigger **EventBridge → Lambda** to fix the problem automatically, and **SNS** alerts the team. Example: GuardDuty flags a stolen key, Lambda revokes it and the team is emailed within seconds.
 
-| Service | Purpose in the design |
-|---|---|
-| **IAM Identity Center** | One place to manage staff access, with MFA and job-based permission sets |
-| **AWS WAF** | Blocks common web attacks (injection, bots) at the edge, before they reach the apps |
-| **AWS KMS** | Customer-managed encryption keys for Restricted data, with every key use logged |
-| **AWS Verified Access** | Gives staff access to internal apps based on identity and device posture, without a VPN |
+### Backup and recovery
+**AWS Backup** copies Aurora and S3 daily to a separate vault protected by **Vault Lock**, so ransomware cannot delete backups, and restores are tested quarterly. This matters under PHIPA: in *PHIPA Decision 254* (2024), Ontario's privacy commissioner treated ransomware that encrypted a health unit's records and backups as both an unauthorized use and a loss of health information.
+
+---
+
+## Hands-on validation (team)
+
+Our team tested three controls from this architecture in **AWS Academy Cloud Security Foundations** labs. Personal data is redacted.
+
+**A. Data protection (AWS KMS):** an S3 object and an EC2 volume encrypted with our own KMS key became unreadable the moment the key was disabled.
+
+![Data protection evidence](evidence/A-data-protection-kms.png)
+
+**B. Detection and alerting:** five failed console logins, recorded by CloudTrail, triggered a CloudWatch alarm and an SNS email to the team.
+
+![Detection and alerting evidence](evidence/B-detection-alerting.png)
+
+**C. Auto-remediation (AWS Config + Lambda):** a security group opened to the internet was detected by an AWS Config rule and reverted automatically by Lambda, with every action logged.
+
+![Auto-remediation evidence](evidence/C-auto-remediation.png)
+
+---
 
 ## Governance angle
 
 - **Classification drives control:** every protection traces back to a data class.
+- **One control set, four regulations:** encryption, access control, audit logging, backup and monitoring each provide evidence for PHIPA, PIPEDA, HIPAA and PCI DSS at once.
 - **Residency by design:** Canadian health data stays in a Canadian Region.
-- **Accountability:** a separate log archive gives a tamper-resistant audit trail.
-- **Shared responsibility:** AWS secures the cloud, and CloudMed secures what it puts in the cloud. The HIPAA Business Associate Addendum is signed through AWS Artifact.
+- **Shared responsibility:** AWS secures the cloud; CloudMed secures what it puts in it. The HIPAA Business Associate Addendum is accepted organization-wide through **AWS Artifact**.
 
-## Progress
+---
 
-- [x] Project brief, shared assumptions and data classification agreed with the team
-- [x] Work split into four packages; I lead and own Zero Trust and architecture
-- [x] Zero Trust design and layered architecture drafted
-- [ ] Architecture diagram finalized for the slides
-- [ ] Merged deck and full team rehearsal
-- [ ] In-class presentation (December 2026)
-- [ ] Final report submitted (December 19, 2026)
-- [ ] Before-and-after risk scorecard added here after grading
+## Team
+
+**Team 1:** Wisdom Kwame Djam (Team Lead), Iyobosa Osayi Irabor, Dolapo Bridget Oluremi, Arjun Ambalavatta Kottayi. Instructor: Professor Bryan Li.
+
+## Skills demonstrated
+`Zero Trust` · `AWS Organizations` · `IAM Identity Center` · `AWS Verified Access` · `AWS KMS` · `AWS WAF` · `GuardDuty` · `Security Hub` · `AWS Config` · `Lambda auto-remediation` · `Security architecture` · `PHIPA / PIPEDA / HIPAA / PCI DSS` · `Team leadership`
 
 ## References
-
-- National Institute of Standards and Technology. (2020). *Zero trust architecture* (NIST SP 800-207). https://doi.org/10.6028/NIST.SP.800-207
-- Amazon Web Services. (n.d.). *AWS security reference architecture*. https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/welcome.html
-- Amazon Web Services. (n.d.). *Security pillar: AWS Well-Architected Framework*. https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html
-- Center for Internet Security. (n.d.). *CIS Critical Security Controls*. https://www.cisecurity.org/controls
+- Rose, S., Borchert, O., Mitchell, S., & Connelly, S. (2020). *Zero trust architecture* (NIST SP 800-207). https://doi.org/10.6028/NIST.SP.800-207
+- Amazon Web Services. (n.d.). *AWS Security Reference Architecture (AWS SRA)*. https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/welcome.html
+- Amazon Web Services. (2024). *Security pillar: AWS Well-Architected Framework*. https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html
+- Center for Internet Security. (2024). *CIS Critical Security Controls* (Version 8.1). https://www.cisecurity.org/controls/v8-1
+- Information and Privacy Commissioner of Ontario. (2024). *PHIPA Decision 254*. https://decisions.ipc.on.ca/ipc-cipvp/phipa/en/521700/1/document.do
+- OWASP Foundation. (2023). *OWASP API Security Top 10: 2023*. https://owasp.org/API-Security/editions/2023/en/0x11-t10/
